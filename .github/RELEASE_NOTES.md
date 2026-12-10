@@ -1,4 +1,9 @@
-**Genesis Plus GX ULTIMATE 1.2.2**: emulador de Mega Drive / Genesis, Mega CD, **32X**, Master System, Game Gear e SG-1000 para Wii, baseado no [Genesis Plus GX 1.7.5](https://github.com/ekeeke/Genesis-Plus-GX) (Eke-Eke). Os jogos de 32X rodam pelo [PicoDrive](https://github.com/irixxxx/picodrive) (notaz, irixxxx e outros). *English below.*
+**Genesis Plus GX ULTIMATE 1.2.3**: emulador de Mega Drive / Genesis, Mega CD, **32X**, Master System, Game Gear e SG-1000 para Wii, baseado no [Genesis Plus GX 1.7.5](https://github.com/ekeeke/Genesis-Plus-GX) (Eke-Eke). Os jogos de 32X rodam pelo [PicoDrive](https://github.com/irixxxx/picodrive) (notaz, irixxxx e outros). *English below.*
+
+## Novidades da 1.2.3
+
+- **Jogos em .zip**: alguns jogos compactados em .zip davam "Unable to unzip file" e "Unable to load game", enquanto outros abriam normalmente. Era um erro do Genesis Plus GX original (versões de setembro e outubro de 2026), corrigido pelo Eke-Eke em novembro ([issue #691](https://github.com/ekeeke/Genesis-Plus-GX/issues/691)); a correção agora está aqui também. Conferido com 700 arquivos .zip de teste: o código antigo falhava em parte deles; o novo abre todos, com o conteúdo igual ao original.
+- **Jogos de 32X em .zip** abertos de qualquer lista vão para o PicoDrive (antes só os da lista de 32X; na lista de Mega Drive eles eram abertos como jogo de Mega Drive).
 
 ## Novidades da 1.2.2
 
@@ -79,7 +84,12 @@ Nos menus, o C confirma e o B volta. Em outros controles, os gatilhos e o botão
 
 ## English
 
-**Genesis Plus GX ULTIMATE 1.2.2**: Mega Drive / Genesis, Mega CD, **32X**, Master System, Game Gear and SG-1000 emulator for Wii, based on Genesis Plus GX 1.7.5 (Eke-Eke). The 32X games run on [PicoDrive](https://github.com/irixxxx/picodrive) (notaz, irixxxx and others).
+**Genesis Plus GX ULTIMATE 1.2.3**: Mega Drive / Genesis, Mega CD, **32X**, Master System, Game Gear and SG-1000 emulator for Wii, based on Genesis Plus GX 1.7.5 (Eke-Eke). The 32X games run on [PicoDrive](https://github.com/irixxxx/picodrive) (notaz, irixxxx and others).
+
+New in 1.2.3:
+
+- **Games in .zip files**: some zipped games failed with "Unable to unzip file" and "Unable to load game", while others loaded fine. This came from the original Genesis Plus GX (September and October 2026 versions) and was fixed by Eke-Eke in November ([issue #691](https://github.com/ekeeke/Genesis-Plus-GX/issues/691)); the fix is now here too. Checked with 700 test .zip files: the old code failed on part of them; the new one loads all of them, with the same contents as the original files.
+- **Zipped 32X games** opened from any list go to PicoDrive (before, only from the 32X list; from the Mega Drive list they were opened as a Mega Drive game).
 
 New in 1.2.2:
 

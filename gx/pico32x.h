@@ -22,7 +22,7 @@
 
 extern int pico32x_active;           /* a 32X game is loaded */
 
-extern int  pico32x_is_32x_file(const char *filename); /* .32x */
+extern int  pico32x_is_32x_file(const char *filename); /* .32x, or a .zip with a .32x */
 extern int  pico32x_load(const char *filename);        /* 1: loaded */
 extern void pico32x_unload(void);
 extern void pico32x_start(void);                       /* after the game was loaded (reloadrom) */

@@ -717,10 +717,32 @@ static int read_file(const char *path, u8 *buf, int size)
   return n == size;
 }
 
+/* a .32x file, or a .zip whose first file is a .32x one (PicoDrive opens
+   zip files itself; the Mega Drive loader would take it as a Mega Drive game) */
 int pico32x_is_32x_file(const char *filename)
 {
   const char *dot = strrchr(filename, '.');
-  return dot && !strcasecmp(dot, ".32x");
+  unsigned char h[30 + 256];
+  size_t n, len;
+  FILE *f;
+
+  if (!dot)
+    return 0;
+  if (!strcasecmp(dot, ".32x"))
+    return 1;
+  if (strcasecmp(dot, ".zip"))
+    return 0;
+
+  /* zip local file header: "PK\3\4", name length at 26 (little endian), name at 30 */
+  f = fopen(filename, "rb");
+  if (!f)
+    return 0;
+  n = fread(h, 1, sizeof(h), f);
+  fclose(f);
+  if ((n < 30) || memcmp(h, "PK\3\4", 4))
+    return 0;
+  len = h[26] | (h[27] << 8);
+  return (len >= 4) && ((30 + len) <= n) && !strncasecmp((const char *)&h[30 + len - 4], ".32x", 4);
 }
 
 int pico32x_load(const char *filename)

@@ -22,7 +22,9 @@
 
 extern int pico32x_active;           /* a 32X game is loaded */
 
-extern int  pico32x_is_32x_file(const char *filename); /* .32x, or a .zip with a .32x */
+extern int  pico32x_is_32x_file(const char *filename); /* .32x, a .zip with a .32x, or a
+                                                          Mega CD 32X disc (.cue .iso .bin .img .chd) */
+extern const char *gx_cd_bios_path(int region);        /* Mega CD BIOS for PicoDrive: 0 USA, 1 EUR, 2 JPN */
 extern int  pico32x_load(const char *filename);        /* 1: loaded */
 extern void pico32x_unload(void);
 extern void pico32x_start(void);                       /* after the game was loaded (reloadrom) */

@@ -726,6 +726,13 @@ void *PicoCartAlloc(int filesize, int is_sms)
   if (filesize > (1 << s))
     s++;
   rom_alloc_size = 1 << s;
+#ifdef GPGX_ULTIMATE
+  // Genesis Plus GX ULTIMATE (Wii): above 4 MB (the SSF2 bank mapper of the big
+  // 32X games, 512 KB banks checked against Pico.romsize), the size rounded up
+  // to 512 KB only: a 20 MB game would take 32 MB of the Wii's memory
+  if (filesize > 0x400000)
+    rom_alloc_size = filesize;
+#endif
 
   if (is_sms) {
     // be sure we can cover all address space

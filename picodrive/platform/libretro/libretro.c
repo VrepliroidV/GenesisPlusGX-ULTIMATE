@@ -1343,12 +1343,33 @@ static void make_system_path(char *buf, size_t buf_size,
    }
 }
 
+#ifdef GPGX_ULTIMATE
+/* Genesis Plus GX ULTIMATE: the Mega CD BIOS files set in its System ROM
+   Paths (0 USA, 1 Europe, 2 Japan), tried first (gx/pico32x.c) */
+extern const char *gx_cd_bios_path(int region) __attribute__((weak));
+#endif
+
 static const char *find_bios(int *region, const char *cd_fname)
 {
    const char * const *files;
    static char path[256];
    int i, count;
    FILE *f = NULL;
+
+#ifdef GPGX_ULTIMATE
+   if (gx_cd_bios_path && (*region == 4 || *region == 8 || *region == 1 || *region == 2))
+   {
+      const char *gx = gx_cd_bios_path((*region == 4) ? 0 : (*region == 8) ? 1 : 2);
+      if (gx && gx[0] && (f = fopen(gx, "rb")) != NULL)
+      {
+         fclose(f);
+         snprintf(path, sizeof(path), "%s", gx);
+         if (log_cb)
+            log_cb(RETRO_LOG_INFO, "using bios: %s\n", path);
+         return path;
+      }
+   }
+#endif
 
    if (*region == 4) { // US
       files = biosfiles_us;

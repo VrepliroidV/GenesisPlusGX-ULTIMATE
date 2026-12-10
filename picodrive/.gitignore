@@ -37,3 +37,6 @@ PicoDrive*.zip
 pico_int_offs.h
 amalgamate
 textfilter
+
+# Genesis Plus GX ULTIMATE: copied from ../core/cd_hw/libchdr by Makefile.gx
+/pico/cd/libchdr/

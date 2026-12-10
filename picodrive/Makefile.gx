@@ -10,16 +10,29 @@ PREFIX  := $(DEVKITPPC)/bin/powerpc-eabi-
 CORE    := picodrive_libretro_wii.a
 KEEP    := pico32x_keep.txt
 
-.PHONY: all core
+.PHONY: all core libchdr
 all: $(OUT)
+
+# CHD images (Mega CD + 32X discs) use the libchdr of Genesis Plus GX
+# (core/cd_hw/libchdr, with its LZMA and Zstandard), copied into pico/cd/libchdr
+# where PicoDrive's Makefile looks for it: PicoDrive builds its objects next to
+# the sources, and the copy keeps them out of Genesis Plus GX's own folders.
+# cp -p keeps the dates, so files that did not change are not built again.
+LIBCHDR_SRC := ../core/cd_hw/libchdr
+LIBCHDR     := pico/cd/libchdr
+libchdr:
+	@mkdir -p $(LIBCHDR)/deps/lzma-24.05 $(LIBCHDR)/deps/zstd-1.5.6
+	@cp -rp $(LIBCHDR_SRC)/src $(LIBCHDR_SRC)/include $(LIBCHDR)/
+	@cp -rp $(LIBCHDR_SRC)/deps/lzma-24.05/src $(LIBCHDR_SRC)/deps/lzma-24.05/include $(LIBCHDR)/deps/lzma-24.05/
+	@cp -rp $(LIBCHDR_SRC)/deps/zstd-1.5.6/lib $(LIBCHDR)/deps/zstd-1.5.6/
 
 # STATIC_LINKING=0: the libretro-common files (file streams, paths) are built
 # too, there is no RetroArch to provide them. chkCCflag= leaves out -flto.
-# use_libchdr=0: no CHD images (Mega CD only).
-core:
-	@echo "PicoDrive core (32X)"
+# use_libchdr=1: CHD images, with the copy above.
+core: libchdr
+	@echo "PicoDrive core (32X, Mega CD + 32X)"
 	@CFLAGS="-DGPGX_ULTIMATE" $(MAKE) --no-print-directory -f Makefile.libretro \
-		platform=wii STATIC_LINKING=0 STATIC_LINKING_LINK=1 use_libchdr=0 chkCCflag=
+		platform=wii STATIC_LINKING=0 STATIC_LINKING_LINK=1 use_libchdr=1 chkCCflag=
 
 $(OUT): core $(KEEP)
 	@$(PREFIX)ld -r $(addprefix -u ,$(shell cat $(KEEP))) -o picodrive_all.o $(CORE)

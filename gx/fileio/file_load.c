@@ -299,10 +299,12 @@ int LoadFile(int selection)
   /* open message box */
   GUI_MsgBoxOpen("Information", "Loading game...", 1);
 
-  /* Sega 32X game (from the 32X list, a .32x file or a recent 32X game):
-     PicoDrive runs it (gx/pico32x.c) */
+  /* Sega 32X game (from the 32X list, a .32x file, a Mega CD 32X disc or a
+     recent 32X game): PicoDrive runs it (gx/pico32x.c). Not while the virtual
+     CD tray of a Mega CD game is open: the disc goes into that game. */
   if ((deviceType == TYPE_RECENT) ? (history.entries[selection].filetype == FILETYPE_32X)
-                                  : ((fileType == FILETYPE_32X) || pico32x_is_32x_file(filename)))
+                                  : ((fileType == FILETYPE_32X) ||
+                                     (!((system_hw == SYSTEM_MCD) && (cdd.status == CD_OPEN)) && pico32x_is_32x_file(filename))))
   {
     /* auto-save the game being left */
     slot_autosave(config.s_default,config.s_device);

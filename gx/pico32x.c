@@ -717,8 +717,142 @@ static int read_file(const char *path, u8 *buf, int size)
   return n == size;
 }
 
-/* a .32x file, or a .zip whose first file is a .32x one (PicoDrive opens
-   zip files itself; the Mega Drive loader would take it as a Mega Drive game) */
+/* The header of a Mega CD disc (0x200 bytes from "SEGADISCSYSTEM"; at 0x100
+   the Mega Drive-like header, "SEGA 32X" for a disc that needs the 32X too),
+   at the start of a sector of 2048 bytes or after the 16 bytes of sync and
+   address of a raw one (2352 bytes) */
+static int disc_header_at(const u8 *data, size_t size, u8 *header)
+{
+  if ((size >= 0x200) && !memcmp(data, "SEGADISCSYSTEM", 14))
+  {
+    memcpy(header, data, 0x200);
+    return 1;
+  }
+  if ((size >= 0x210) && !memcmp(data + 0x10, "SEGADISCSYSTEM", 14))
+  {
+    memcpy(header, data + 0x10, 0x200);
+    return 1;
+  }
+  return 0;
+}
+
+/* The disc header of a Mega CD image: a .cue sheet (its first file, the data
+   track), an .iso, .bin or .img image, or a .chd. 0 when the file is not one
+   (a .bin can be a Mega Drive game). Only the start of the data track is read:
+   Genesis Plus GX's own CD drive (cdd) is not touched. */
+static int disc_header(const char *filename, u8 *header)
+{
+  const char *dot = strrchr(filename, '.');
+  char path[MAXPATHLEN];
+  u8 data[0x210];
+  size_t n;
+  FILE *f;
+
+  if (!dot)
+    return 0;
+
+#if defined(USE_LIBCHDR)
+  if (!strcasecmp(dot, ".chd"))
+  {
+    chd_file *chd = NULL;
+    const chd_header *head;
+    u8 *hunk = NULL;
+    int found = 0;
+
+    if (chd_open(filename, CHD_OPEN_READ, NULL, &chd) != CHDERR_NONE)
+      return 0;
+    head = chd_get_header(chd);
+    if (head && (head->hunkbytes >= 0x210))
+      hunk = (u8 *) malloc(head->hunkbytes);
+    if (hunk && (chd_read(chd, 0, hunk) == CHDERR_NONE))
+      found = disc_header_at(hunk, head->hunkbytes, header);
+    free(hunk);
+    chd_close(chd);
+    return found;
+  }
+#endif
+
+  snprintf(path, sizeof(path), "%s", filename);
+  if (!strcasecmp(dot, ".cue"))
+  {
+    /* the first FILE line: FILE "name.bin" BINARY (or a name without quotes),
+       in the folder of the sheet */
+    char line[MAXPATHLEN], *p, *end, *slash;
+    int found = 0;
+
+    f = fopen(filename, "r");
+    if (!f)
+      return 0;
+    while (!found && fgets(line, sizeof(line), f))
+    {
+      p = line;
+      if (((u8) p[0] == 0xef) && ((u8) p[1] == 0xbb) && ((u8) p[2] == 0xbf))
+        p += 3; /* UTF-8 byte order mark */
+      while ((*p == ' ') || (*p == '\t'))
+        p++;
+      if (strncasecmp(p, "FILE", 4) || ((p[4] != ' ') && (p[4] != '\t')))
+        continue;
+      p += 5;
+      while ((*p == ' ') || (*p == '\t'))
+        p++;
+      if (*p == '"')
+      {
+        p++;
+        end = strchr(p, '"');
+      }
+      else
+      {
+        end = strpbrk(p, " \t\r\n");
+      }
+      if (!end || (end == p))
+        break;
+      *end = 0;
+      slash = strrchr(path, '/');
+      if (strchr(p, ':') || (p[0] == '/'))
+        snprintf(path, sizeof(path), "%s", p);
+      else if (slash && ((size_t)(slash + 1 - path) + strlen(p) < sizeof(path)))
+        strcpy(slash + 1, p);
+      else
+        snprintf(path, sizeof(path), "%s", p);
+      found = 1;
+    }
+    fclose(f);
+    if (!found)
+      return 0;
+  }
+  else if (strcasecmp(dot, ".iso") && strcasecmp(dot, ".bin") && strcasecmp(dot, ".img"))
+  {
+    return 0;
+  }
+
+  f = fopen(path, "rb");
+  if (!f)
+    return 0;
+  n = fread(data, 1, sizeof(data), f);
+  fclose(f);
+  return disc_header_at(data, n, header);
+}
+
+/* A Mega CD disc that needs the 32X too (Mega CD 32X / Sega CD 32X): its
+   header says "SEGA 32X" where a Mega CD disc says "SEGA MEGA DRIVE" or
+   "SEGA GENESIS". PicoDrive runs both machines. */
+static int is_32x_disc(const char *filename)
+{
+  u8 header[0x200];
+  return disc_header(filename, header) && !memcmp(header + 0x100, "SEGA 32X", 8);
+}
+
+/* the Mega CD BIOS files of the System ROM Paths, which PicoDrive's Mega CD
+   tries first (find_bios in picodrive/platform/libretro/libretro.c):
+   0 USA, 1 Europe, 2 Japan */
+const char *gx_cd_bios_path(int region)
+{
+  return ((region >= 0) && (region <= 2)) ? config.sys_rom[region] : NULL;
+}
+
+/* a .32x file, a .zip whose first file is a .32x one (PicoDrive opens zip
+   files itself; the Mega Drive loader would take it as a Mega Drive game) or
+   a Mega CD 32X disc (.cue, .iso, .bin, .img or .chd) */
 int pico32x_is_32x_file(const char *filename)
 {
   const char *dot = strrchr(filename, '.');
@@ -731,7 +865,7 @@ int pico32x_is_32x_file(const char *filename)
   if (!strcasecmp(dot, ".32x"))
     return 1;
   if (strcasecmp(dot, ".zip"))
-    return 0;
+    return is_32x_disc(filename);
 
   /* zip local file header: "PK\3\4", name length at 26 (little endian), name at 30 */
   f = fopen(filename, "rb");
@@ -791,11 +925,15 @@ int pico32x_load(const char *filename)
   odd_frame = 0;
   config.hot_swap &= 1;
   memset(header, 0xff, sizeof(header));
-  f = fopen(filename, "rb");
-  if (f)
+  if (!disc_header(filename, (u8 *) header))
   {
-    fread(header, 1, sizeof(header), f);
-    fclose(f);
+    /* a cartridge: the start of the ROM (a Mega CD disc: its disc header) */
+    f = fopen(filename, "rb");
+    if (f)
+    {
+      fread(header, 1, sizeof(header), f);
+      fclose(f);
+    }
   }
   cart.special = 0;
   cart.romsize = sizeof(header);

@@ -8,8 +8,23 @@ COPYING: non-commercial use, modified versions with their source code.
 
 Left out of this copy: the platform front ends other than `common`,
 `libretro` and `libpicofe`, the ARM CPU cores (`cpu/cyclone`, `cpu/DrZ80`),
-libchdr (CHD images, built with `use_libchdr=0`), and of `dr_libs` all but
-`dr_mp3.h`.
+`pico/cd/libchdr`, and of `dr_libs` all but `dr_mp3.h`. The CHD images (of the
+Mega CD 32X games) are read with the libchdr of Genesis Plus GX
+(`core/cd_hw/libchdr`), which `Makefile.gx` copies into `pico/cd/libchdr`
+(ignored by git) for the build, with `use_libchdr=1`.
+
+Changed (with `GPGX_ULTIMATE`): `find_bios()` in
+`platform/libretro/libretro.c` first tries the Mega CD BIOS files set in
+Genesis Plus GX ULTIMATE's System ROM Paths (`gx_cd_bios_path()`, in
+`gx/pico32x.c`), then PicoDrive's own names in the `bios` folder. The Mega CD
+32X games (a Mega CD disc that needs the 32X too) run on PicoDrive's Mega CD
+with its 32X; `gx/pico32x.c` sends them to PicoDrive.
+
+Changed (with `GPGX_ULTIMATE`): `PicoCartAlloc()` in `pico/cart.c` takes a ROM
+of more than 4 MB (the SSF2 bank mapper of the big 32X games) at its size
+rounded up to 512 KB, not to the next power of two, so a 20 MB game takes
+20 MB of the Wii's memory instead of 32 MB. The banks of the mapper are
+checked against `Pico.romsize`.
 
 Changed: `Byteswap()` in `pico/cart.c` copies the data on big endian CPUs
 when the destination is another buffer (it did nothing there, so the 32X BIOS

@@ -546,9 +546,15 @@ int slot_load(int slot, int device)
     /* Record validated input size */
     done = filesize;
 
+    /* the largest state: Genesis Plus GX's, or PicoDrive's for a 32X game
+       (bigger with the Mega CD of a Mega CD 32X game) */
+    unsigned long max_state = STATE_SIZE;
+    if (pico32x_active && (pico32x_state_size() > (int) max_state))
+      max_state = pico32x_state_size();
+
     /* Uncompressed file size */
     memcpy(&uncompressed_size, in + 2112, sizeof(uncompressed_size));
-    if (!uncompressed_size || (uncompressed_size > ((slot > 0) ? STATE_SIZE : 0x10000)))
+    if (!uncompressed_size || (uncompressed_size > ((slot > 0) ? max_state : 0x10000)))
     {
       free(in);
       GUI_WaitPrompt("Error","Invalid save file !");
@@ -556,7 +562,7 @@ int slot_load(int slot, int device)
     }
 
     /* Allocate a full state buffer as state_load has no length argument */
-    filesize = (slot > 0) ? STATE_SIZE : uncompressed_size;
+    filesize = (slot > 0) ? max_state : uncompressed_size;
     buffer = (u8 *)memalign(32, filesize);
     if (!buffer)
     {

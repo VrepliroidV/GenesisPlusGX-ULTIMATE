@@ -401,6 +401,36 @@ static size_t _pm_read_chd(void *ptr, size_t bytes, pm_file *stream, int is_audi
 }
 #endif
 
+#ifdef GPGX_ULTIMATE
+/* Genesis Plus GX ULTIMATE (gx/pico32x_cd.c): a thread reads the Mega CD
+   image files ahead of the game, in param of the file (pm_readahead) */
+extern void *gx_cdra_open(const char *path, long size,
+  long (*direct)(void *file, long pos, void *dst, long len), void *file) __attribute__((weak));
+extern size_t gx_cdra_read(void *h, void *dst, size_t len) __attribute__((weak));
+extern long gx_cdra_seek(void *h, long offset, int whence) __attribute__((weak));
+extern void gx_cdra_close(void *h) __attribute__((weak));
+
+/* a read gx/pico32x_cd.c does not have yet: from the file (a libretro file
+   stream, fseek and fread are its functions here) */
+static long pm_readahead_direct(void *file, long pos, void *dst, long len)
+{
+  if (fseek(file, pos, SEEK_SET) < 0)
+    return 0;
+  return fread(dst, 1, len, file);
+}
+
+void pm_readahead(pm_file *stream, const char *path)
+{
+  if (stream && stream->type == PMT_UNCOMPRESSED && !stream->param &&
+      gx_cdra_open && gx_cdra_read && gx_cdra_seek && gx_cdra_close)
+    stream->param = gx_cdra_open(path, stream->size, pm_readahead_direct, stream->file);
+}
+#else
+void pm_readahead(pm_file *stream, const char *path)
+{
+}
+#endif
+
 size_t pm_read(void *ptr, size_t bytes, pm_file *stream)
 {
   int ret;
@@ -409,6 +439,10 @@ size_t pm_read(void *ptr, size_t bytes, pm_file *stream)
     return -1;
   else if (stream->type == PMT_UNCOMPRESSED)
   {
+#ifdef GPGX_ULTIMATE
+    if (stream->param)
+      return gx_cdra_read(stream->param, ptr, bytes);
+#endif
     ret = fread(ptr, 1, bytes, stream->file);
   }
   else if (stream->type == PMT_ZIP)
@@ -551,6 +585,10 @@ int pm_seek(pm_file *stream, long offset, int whence)
     return -1;
   else if (stream->type == PMT_UNCOMPRESSED)
   {
+#ifdef GPGX_ULTIMATE
+    if (stream->param)
+      return gx_cdra_seek(stream->param, offset, whence);
+#endif
     fseek(stream->file, offset, whence);
     return ftell(stream->file);
   }
@@ -632,6 +670,10 @@ int pm_close(pm_file *fp)
 
   if (fp->type == PMT_UNCOMPRESSED)
   {
+#ifdef GPGX_ULTIMATE
+    if (fp->param)
+      gx_cdra_close(fp->param);
+#endif
     fclose(fp->file);
   }
   else if (fp->type == PMT_ZIP)

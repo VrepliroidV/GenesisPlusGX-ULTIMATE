@@ -20,6 +20,24 @@ Genesis Plus GX ULTIMATE's System ROM Paths (`gx_cd_bios_path()`, in
 32X games (a Mega CD disc that needs the 32X too) run on PicoDrive's Mega CD
 with its 32X; `gx/pico32x.c` sends them to PicoDrive.
 
+Changed (with `GPGX_ULTIMATE`): the Mega CD image files (data track, CD audio
+tracks of a .cue, not CHD) are read ahead by a thread of Genesis Plus GX
+ULTIMATE (`gx/pico32x_cd.c`), so a sector read does not stop the emulation
+while the SD card or USB device answers. `pico/cd/cd_image.c` asks for it with
+`pm_readahead()` after opening a track file, and `pm_read()`, `pm_seek()` and
+`pm_close()` in `pico/cart.c` then go through `gx_cdra_read()`,
+`gx_cdra_seek()` and `gx_cdra_close()` (weak: without them the files are read
+as before).
+
+Added (with `GPGX_ULTIMATE` and `PPROF`, a diagnostic build): `pico/gx_pprof.h`
+gives PicoDrive's profiler points (`pprof_start`, `pprof_end`) a stack on the
+Wii's time base, read by `gx/pico32x.c`; `pico_int.h` includes it instead of
+`platform/linux/pprof.h`. New points: the 32X picture (`draw32x`), the SH-2
+sync (`sync32x`, was `m68k`), the SH-2 code translated (`drc`, in
+`cpu/sh2/compiler.c`) and the CD image reads (`cdread`, in `pico/cd/cdd.c` and
+`pico/sound/sound.c`); `pico/draw.c` and `pico/sound/sound.c` end their point
+before an early return.
+
 Changed (with `GPGX_ULTIMATE`): `PicoCartAlloc()` in `pico/cart.c` takes a ROM
 of more than 4 MB (the SSF2 bank mapper of the big 32X games) at its size
 rounded up to 512 KB, not to the next power of two, so a 20 MB game takes

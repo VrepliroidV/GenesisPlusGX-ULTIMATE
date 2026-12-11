@@ -463,8 +463,10 @@ static void aoc_end_frame(int host_us)
  * sound is about to run out (libretro's audio buffer status), which is
  * decided here:
  * - AUTO: when the next frame, drawn, would not be ready before the sound
- *   already handed to the audio DMA runs out (by the time the frames drawn
- *   took), so the game keeps its speed and its sound does not stutter;
+ *   already handed to the audio DMA runs out (by the time the last two
+ *   frames drawn took, the faster one: a frame slow once, by a CD read or a
+ *   new picture mode, does not make the next ones skip), so the game keeps
+ *   its speed and its sound does not stutter;
  * - 1 to 4: that many frames skipped after each frame drawn.
  * AUTO skips at most FS_MAX_SKIP frames in a row, and the first frame after
  * the menu is always drawn (the audio DMA starts again with it).
@@ -477,6 +479,7 @@ static struct
 {
   int skipped;   /* frames skipped in a row */
   int draw_us;   /* time a frame drawn takes (emulation, sound and picture) */
+  int last_us;   /* time the last frame drawn took */
   int drawn;     /* the frame running was drawn (core_video got a picture) */
   int draw_host; /* emulation time of the last frame drawn */
   int resized;   /* the picture changed size: its frame waits for the VSYNC */
@@ -519,9 +522,11 @@ void pico32x_frame_end(void)
 {
   if (fs.drawn && !fs.resized)
   {
-    /* up at once, down slowly: one slow frame is enough to skip the next */
+    /* the faster of the last two frames drawn: two slow frames in a row
+       to skip the next ones, a fast one to stop */
     int us = diff_usec(fs.start, gettime());
-    fs.draw_us = (us >= fs.draw_us) ? us : fs.draw_us - (fs.draw_us - us) / 4;
+    fs.draw_us = (fs.last_us && fs.last_us < us) ? fs.last_us : us;
+    fs.last_us = us;
   }
 }
 
@@ -1030,6 +1035,9 @@ unsigned int gx_pprof_last;
 int gx_pprof_sp;
 unsigned char gx_pprof_stack[GX_PPROF_DEPTH];
 
+/* gx/pico32x_cd.c: CD reads the read-ahead did not have, reads that waited */
+extern unsigned int pico32x_cd_misses, pico32x_cd_waits;
+
 #define PR_LOG_SIZE (128 * 1024)
 #define PR_MS (TB_TIMER_CLOCK)          /* time base ticks per millisecond */
 
@@ -1037,6 +1045,7 @@ static struct
 {
   unsigned int last[pp_count];  /* the totals at the end of the last frame */
   unsigned int cnt_last[pc_count];
+  unsigned int miss_last, wait_last;
   u64 sum[pp_count];            /* over the second */
   u64 host, period;
   u32 max_host, cnt[pc_count];
@@ -1055,6 +1064,8 @@ static void prof_reset(void)
   memset(&pr, 0, sizeof(pr));
   memcpy(pr.last, gx_pprof_ticks, sizeof(pr.last));
   memcpy(pr.cnt_last, gx_pprof_count, sizeof(pr.cnt_last));
+  pr.miss_last = pico32x_cd_misses;
+  pr.wait_last = pico32x_cd_waits;
   pr.log = log;
   pr.log_len = log_len;
 }
@@ -1089,7 +1100,7 @@ static void prof_log_start(void)
            config.p32x_drc, config.p32x_renderer, config.p32x_msh2, config.p32x_ssh2,
            config.p32x_m68k_overclock, config.p32x_idle, config.p32x_pwm, config.p32x_pwm_irq_opt,
            config.p32x_auto_oc, config.p32x_m68k_auto_oc, config.p32x_frameskip, av.timing.fps);
-  prof_log("ms per frame:\n  s frames drawn late   emu   max |  68k  sub  z80 msh2 ssh2  drc sync |  vdp  32x  snd   cd  etc |   gx | translated smc bad\n");
+  prof_log("ms per frame:\n  s frames drawn late   emu   max |  68k  sub  z80 msh2 ssh2  drc sync |  vdp  32x  snd   cd  etc |   gx | translated smc bad | cd: miss wait\n");
 }
 
 /* a frame emulated, host_ticks the time of retro_run */
@@ -1129,6 +1140,9 @@ static void prof_frame(u64 start, u32 host_ticks, int drawn)
   {
     double k = 1.0 / ((double)pr.frames * PR_MS);
     double v[pp_count], emu, gx, etc, sum = 0.0;
+    unsigned int miss = pico32x_cd_misses - pr.miss_last, wait = pico32x_cd_waits - pr.wait_last;
+    pr.miss_last = pico32x_cd_misses;
+    pr.wait_last = pico32x_cd_waits;
     for (i = 0; i < pp_count; i++)
     {
       v[i] = pr.sum[i] * k;
@@ -1143,22 +1157,22 @@ static void prof_frame(u64 start, u32 host_ticks, int drawn)
              "EMU %.1f MAX %.1f LATE %d/%d\n"
              "68K %.1f SUB %.1f Z80 %.1f\n"
              "SH2 %.1f %.1f DRC %.1f SYNC %.1f\n"
-             "VDP %.1f 32X %.1f SND %.1f CD %.1f\n"
+             "VDP %.1f 32X %.1f SND %.1f CD %.1f M%u W%u\n"
              "ETC %.1f GX %.1f",
              emu, pr.max_host / (double)PR_MS, pr.late, pr.frames,
              v[pp_m68k], v[pp_s68k], v[pp_z80],
              v[pp_msh2], v[pp_ssh2], v[pp_drc], v[pp_sync32x],
-             v[pp_draw], v[pp_draw32x], v[pp_sound], v[pp_cdread],
+             v[pp_draw], v[pp_draw32x], v[pp_sound], v[pp_cdread], miss, wait,
              etc, gx);
 
     if (!pr.secs)
       prof_log_start();
     pr.secs++;
-    prof_log("%3d %6d %5d %4d %5.1f %5.1f | %4.1f %4.1f %4.1f %4.1f %4.1f %4.1f %4.1f | %4.1f %4.1f %4.1f %4.1f %4.1f | %5.1f | %10u %3u %3u\n",
+    prof_log("%3d %6d %5d %4d %5.1f %5.1f | %4.1f %4.1f %4.1f %4.1f %4.1f %4.1f %4.1f | %4.1f %4.1f %4.1f %4.1f %4.1f | %5.1f | %10u %3u %3u | %8u %4u\n",
              pr.secs, pr.frames, pr.drawn, pr.late, emu, pr.max_host / (double)PR_MS,
              v[pp_m68k], v[pp_s68k], v[pp_z80], v[pp_msh2], v[pp_ssh2], v[pp_drc], v[pp_sync32x],
              v[pp_draw], v[pp_draw32x], v[pp_sound], v[pp_cdread], etc, gx,
-             pr.cnt[pc_translate], pr.cnt[pc_smc], pr.cnt[pc_unbalanced]);
+             pr.cnt[pc_translate], pr.cnt[pc_smc], pr.cnt[pc_unbalanced], miss, wait);
 
     /* the next second starts with this frame */
     memset(pr.sum, 0, sizeof(pr.sum));

@@ -234,6 +234,7 @@ typedef struct
 } pm_file;
 pm_file *pm_open(const char *path);
 void     pm_sectorsize(int length, pm_file *stream);
+void     pm_readahead(pm_file *stream, const char *path);
 size_t   pm_read(void *ptr, size_t bytes, pm_file *stream);
 size_t   pm_read_audio(void *ptr, size_t bytes, pm_file *stream);
 int      pm_seek(pm_file *stream, long offset, int whence);

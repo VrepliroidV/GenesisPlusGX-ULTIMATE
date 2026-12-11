@@ -27,10 +27,11 @@ INCLUDES	:=	core core/m68k core/z80 core/sound core/sound/minimp3 core/sound/tre
 			gx gx/utils gx/utils/wiidrc gx/gui gx/fileio gx/images gx/sounds
 
 #---------------------------------------------------------------------------------
-# PROF=1: diagnostic build, where the time of the 32X frames goes (gx/pico32x.c,
-# picodrive/pico/gx_pprof.h), with Show FPS and in pico32x_profile.txt
+# make PROF=1: diagnostic build, where the time of the 32X frames goes
+# (gx/pico32x.c, picodrive/pico/gx_pprof.h), with Show FPS and in
+# genplusultimate/pico32x_profile.txt. Off in the releases.
 #---------------------------------------------------------------------------------
-PROF ?= 1
+PROF ?= 0
 ifeq ($(PROF),1)
 export PROF_CFLAGS := -DPICO32X_PROF
 export PICO_PROF_CFLAGS := -DPPROF

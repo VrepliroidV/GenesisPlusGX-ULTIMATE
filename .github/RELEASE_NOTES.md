@@ -1,4 +1,22 @@
-**Genesis Plus GX ULTIMATE 1.2.3**: emulador de Mega Drive / Genesis, Mega CD, **32X**, Master System, Game Gear e SG-1000 para Wii, baseado no [Genesis Plus GX 1.7.5](https://github.com/ekeeke/Genesis-Plus-GX) (Eke-Eke). Os jogos de 32X rodam pelo [PicoDrive](https://github.com/irixxxx/picodrive) (notaz, irixxxx e outros). *English below.*
+**Genesis Plus GX ULTIMATE 1.3.0**: emulador de Mega Drive / Genesis, Mega CD, **32X**, **Sega CD 32X**, Master System, Game Gear e SG-1000 para Wii, baseado no [Genesis Plus GX 1.7.5](https://github.com/ekeeke/Genesis-Plus-GX) (Eke-Eke). Os jogos de 32X rodam pelo [PicoDrive](https://github.com/irixxxx/picodrive) (notaz, irixxxx e outros). *English below.*
+
+## Novidades da 1.3.0
+
+### Sega CD 32X
+
+- Os jogos de **Sega CD 32X** (Mega CD 32X) agora rodam: são discos de Sega CD que usam o 32X junto, como o Corpse Killer, o Night Trap e o Fahrenheit. Eles rodam no PicoDrive, com o Sega CD e o 32X ligados ao mesmo tempo.
+- Formatos: **.cue/.bin**, **.iso** e **.chd**. Abra o jogo de qualquer lista (Sega CD ou 32X): o emulador reconhece o disco de 32X sozinho.
+- A BIOS do Sega CD é a mesma dos jogos de Sega CD: a de **Options > System > BIOS & Lock-On ROM paths** (CD BIOS da região do jogo: EUA, Europa ou Japão).
+- **Sem engasgos na leitura do CD**: o emulador lê o disco à frente do jogo, em segundo plano, enquanto o jogo roda. Antes, a cada leitura que precisava esperar o cartão SD, o jogo travava um instante, de 2 a 5 vezes por segundo nos vídeos do Corpse Killer. Agora ele roda a 60 quadros por segundo: no teste, 5 quadros atrasados em mais de 4 minutos. Quando o jogo pula para outro ponto do disco, a leitura começa enquanto o "drive" ainda está buscando. Vale para BIN/CUE, ISO e CHD (no CHD, os blocos já chegam descompactados).
+- No **32X Settings**, deixe o **Renderer** em **Good** ou **Accurate** nesses jogos: o **Fast** desenha a tela inteira de uma vez e deixa a imagem errada no Corpse Killer.
+
+### ROMs grandes de 32X
+
+- ROMs de 32X com **mais de 4 MB** (até 20 MB, como o Rayman) rodam, com o mapeador de bancos que esses jogos usam. A ROM ocupa só o próprio tamanho na memória do Wii (20 MB, e não 32 MB).
+
+### Frame Skip AUTO
+
+- O **Frame Skip AUTO** (32X Settings) agora só pula quadros quando dois quadros seguidos ficam lentos. Antes, um único quadro lento (uma leitura do CD, uma troca de modo de vídeo) fazia ele pular vários quadros, de 4 em 4.
 
 ## Novidades da 1.2.3
 
@@ -84,7 +102,15 @@ Nos menus, o C confirma e o B volta. Em outros controles, os gatilhos e o botão
 
 ## English
 
-**Genesis Plus GX ULTIMATE 1.2.3**: Mega Drive / Genesis, Mega CD, **32X**, Master System, Game Gear and SG-1000 emulator for Wii, based on Genesis Plus GX 1.7.5 (Eke-Eke). The 32X games run on [PicoDrive](https://github.com/irixxxx/picodrive) (notaz, irixxxx and others).
+**Genesis Plus GX ULTIMATE 1.3.0**: Mega Drive / Genesis, Mega CD, **32X**, **Sega CD 32X**, Master System, Game Gear and SG-1000 emulator for Wii, based on Genesis Plus GX 1.7.5 (Eke-Eke). The 32X games run on [PicoDrive](https://github.com/irixxxx/picodrive) (notaz, irixxxx and others).
+
+New in 1.3.0:
+
+- **Sega CD 32X** (Mega CD 32X) games run: Sega CD discs that use the 32X too, like Corpse Killer, Night Trap and Fahrenheit. They run on PicoDrive, with the Sega CD and the 32X on together. Formats: **.cue/.bin**, **.iso** and **.chd**, opened from any list (Sega CD or 32X): the emulator recognizes a 32X disc by itself. The Sega CD BIOS is the one of Sega CD games, set in **Options > System > BIOS & Lock-On ROM paths** (the CD BIOS of the game's region).
+- **No stutter from CD reads**: the disc is read ahead of the game, in the background, while the game runs. Each read that had to wait for the SD card used to stop the game for a moment, 2 to 5 times a second in Corpse Killer's videos; now it runs at 60 frames per second: in the test, 5 late frames in over 4 minutes. When the game jumps to another place on the disc, the reading starts while the "drive" is still seeking. For BIN/CUE, ISO and CHD (with CHD, the blocks are already decompressed).
+- Keep **32X Settings > Renderer** on **Good** or **Accurate** for these games: **Fast** draws the whole screen at once and gets Corpse Killer's picture wrong.
+- **32X ROMs over 4 MB** (up to 20 MB, like Rayman) run, with the bank mapper these games use. The ROM only takes its own size in the Wii's memory (20 MB, not 32 MB).
+- **Frame Skip AUTO** (32X Settings) only skips frames when two frames in a row are slow. One slow frame (a CD read, a video mode change) used to make it skip several frames, 4 at a time.
 
 New in 1.2.3:
 

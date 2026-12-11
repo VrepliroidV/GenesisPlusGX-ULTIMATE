@@ -1,22 +1,26 @@
 /****************************************************************************
  *  Genesis Plus GX ULTIMATE
  *
- *  Read-ahead of the Mega CD image files of the 32X core (PicoDrive): the
- *  data track (.bin, .iso) and the CD audio tracks (.bin, .wav) of a .cue.
+ *  Read-ahead of the Mega CD images of the 32X core (PicoDrive): the files
+ *  of a .cue (data track .bin, CD audio tracks .bin or .wav), an .iso, and
+ *  the hunks of a .chd.
  *
  *  PicoDrive reads a CD sector when the game asks for it, at 75 sectors a
  *  second, and the SD card (or USB) answers by blocks: the read that needs a
  *  new block stops the emulation for some milliseconds, enough to miss the
- *  frame (Mega CD + 32X games are busy). Here a thread reads the files ahead
- *  of the game in blocks of 64 KB, while the emulation runs (the Wii waits
- *  for the SD card in the IOS), and PicoDrive's reads (pm_read, pm_seek in
- *  picodrive/pico/cart.c) take the sectors from these blocks. A seek of the
- *  game starts the thread at once: the drive takes some frames to seek
- *  (cdd.latency), and the data is there when the game reads it.
+ *  frame (Mega CD + 32X games are busy). Here a thread reads ahead of the
+ *  game while the emulation runs (the Wii waits for the SD card in the IOS):
+ *  - a file (.bin, .iso, .wav) in blocks of 64 KB, from which PicoDrive's
+ *    pm_read and pm_seek (picodrive/pico/cart.c) take the sectors;
+ *  - a CHD by hunks (8 sectors), read and decompressed with its own CHD
+ *    handle (the libchdr of Genesis Plus GX), which PicoDrive's CHD reader
+ *    takes instead of decompressing them itself.
+ *  A seek of the game starts the thread at once: the drive takes some frames
+ *  to seek (cdd.latency), and the data is there when the game reads it.
  *
- *  A read the blocks do not have yet is read at once from PicoDrive's own
- *  file (as before, by its read function: PicoDrive's files are libretro
- *  file streams), or waits for the block the thread is reading.
+ *  What the thread does not have yet is read by PicoDrive at once, as before
+ *  (by its own read function for a file: PicoDrive's files are libretro file
+ *  streams), or waits for the block the thread is reading.
  *
  *  Copyright (c) 2026 VrepliroidV
  *  Same license as Genesis Plus GX and PicoDrive: non-commercial use, the
@@ -26,6 +30,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <libchdr/chd.h>
 
 #ifdef GEKKO
 #include <gccore.h>
@@ -36,7 +41,7 @@ typedef mutex_t ra_mutex_t;
 typedef cond_t ra_cond_t;
 typedef lwp_t ra_thread_t;
 #define RA_PRIORITY   80      /* above the main thread (64), as the music player */
-#define RA_STACK      (16 * 1024)
+#define RA_STACK      (64 * 1024)  /* CHD decompression too */
 static u8 ra_stack[RA_STACK] ATTRIBUTE_ALIGN(32);
 #define mutex_init(m)     LWP_MutexInit(m, false)
 #define mutex_lock(m)     LWP_MutexLock(*(m))
@@ -58,9 +63,10 @@ typedef pthread_t ra_thread_t;
 #endif
 
 #define RA_BLOCK_SHIFT 16
-#define RA_BLOCK       (1L << RA_BLOCK_SHIFT)   /* 64 KB */
+#define RA_BLOCK       (1L << RA_BLOCK_SHIFT)   /* 64 KB: a file block, or a CHD hunk */
 #define RA_SLOTS       12                       /* 768 KB for all the files */
-#define RA_AHEAD       4                        /* blocks ahead of a file being read */
+#define RA_AHEAD       4                        /* blocks ahead of a file being read (256 KB) */
+#define RA_AHEAD_CHD   8                        /* hunks ahead of a CHD being read (64 sectors) */
 #define RA_ACTIVE      2                        /* files read ahead: data track, audio track */
 
 enum { SLOT_FREE, SLOT_LOADING, SLOT_READY };
@@ -71,11 +77,14 @@ typedef long (*ra_direct_t)(void *file, long pos, void *dst, long len);
 typedef struct ra_file
 {
   char *path;
-  ra_direct_t direct; /* PicoDrive's read, for what the blocks do not have */
-  void *main_f;       /* its file */
-  FILE *f;            /* the thread's own file, opened when it first reads */
-  long size;
-  long pos;           /* PicoDrive's position in the file */
+  int chd;            /* a CHD: sizes, positions and blocks are hunks */
+  long hunk_len;      /* CHD: bytes of a hunk */
+  ra_direct_t direct; /* file: PicoDrive's read, for what the blocks do not have */
+  void *main_f;       /* file: PicoDrive's file */
+  FILE *f;            /* file: the thread's own, opened when it first reads */
+  chd_file *cf;       /* CHD: the thread's own, opened when it first reads */
+  long size;          /* bytes (file) or hunks (CHD) */
+  long pos;           /* where PicoDrive reads: byte (file), next hunk (CHD) */
   unsigned use;       /* stamp of its last read or seek */
   int failed;         /* the thread could not read it: no read-ahead */
   int closing;
@@ -85,15 +94,15 @@ typedef struct ra_file
 typedef struct
 {
   ra_file *file;
-  long start;         /* offset of the block in the file */
-  long len;           /* bytes read (less at the end of the file) */
+  long start;         /* offset of the block in the file, or hunk number */
+  long len;           /* bytes read (less at the end of a file) */
   int state;
   unsigned use;
   unsigned char *data;
 } ra_slot;
 
-/* reads the blocks did not have (read at once) and reads that waited for
-   the thread (the diagnostic build counts them, gx/pico32x.c) */
+/* reads the thread did not have (read by PicoDrive) and reads that waited
+   for the thread (the diagnostic build counts them, gx/pico32x.c) */
 unsigned int pico32x_cd_misses, pico32x_cd_waits;
 
 static struct
@@ -110,7 +119,15 @@ static struct
   unsigned stamp;
 } ra;
 
-/* the block of the file at offset start, any state, or NULL */
+/* the blocks a file needs: first, every step, ahead of them */
+static long first_block(const ra_file *f)
+{
+  return f->chd ? f->pos : (f->pos & ~(RA_BLOCK - 1));
+}
+#define BLOCK_STEP(f)  ((f)->chd ? 1 : RA_BLOCK)
+#define BLOCK_AHEAD(f) ((f)->chd ? RA_AHEAD_CHD : RA_AHEAD)
+
+/* the block of the file at offset (or hunk) start, any state, or NULL */
 static ra_slot *find_slot(ra_file *f, long start)
 {
   int i;
@@ -147,14 +164,15 @@ static int needed(const ra_slot *s, ra_file **act, int n)
   int i;
   for (i = 0; i < n; i++)
   {
-    long first = act[i]->pos & ~(RA_BLOCK - 1);
-    if (s->file == act[i] && s->start >= first && s->start < first + RA_AHEAD * RA_BLOCK)
+    long first = first_block(act[i]);
+    if (s->file == act[i] && s->start >= first &&
+        s->start < first + BLOCK_AHEAD(act[i]) * BLOCK_STEP(act[i]))
       return 1;
   }
   return 0;
 }
 
-/* the next block to read (file, offset) and a slot for it, or 0 */
+/* the next block to read (file, offset or hunk) and a slot for it, or 0 */
 static int next_job(ra_file **jf, long *jstart, ra_slot **js)
 {
   ra_file *act[RA_ACTIVE];
@@ -163,10 +181,10 @@ static int next_job(ra_file **jf, long *jstart, ra_slot **js)
 
   for (i = 0; i < n; i++)
   {
-    long first = act[i]->pos & ~(RA_BLOCK - 1);
-    for (k = 0; k < RA_AHEAD; k++)
+    long first = first_block(act[i]);
+    for (k = 0; k < BLOCK_AHEAD(act[i]); k++)
     {
-      long start = first + k * RA_BLOCK;
+      long start = first + k * BLOCK_STEP(act[i]);
       if (start >= act[i]->size)
         break;
       if (!find_slot(act[i], start))
@@ -196,6 +214,37 @@ static int next_job(ra_file **jf, long *jstart, ra_slot **js)
   return 0;
 }
 
+/* nothing to read: a file no longer read gives its handle back (a disc can
+   have many audio tracks), 1 when one did (ra.mutex held, released while
+   closing it) */
+static int close_idle(void)
+{
+  ra_file *act[RA_ACTIVE], *f;
+  int n = active_files(act), i;
+  FILE *fp = NULL;
+  chd_file *cf = NULL;
+
+  for (f = ra.files; f && !fp && !cf; f = f->next)
+  {
+    for (i = 0; i < n && act[i] != f; i++);
+    if (i < n)
+      continue;
+    fp = f->f;
+    cf = f->cf;
+    f->f = NULL;
+    f->cf = NULL;
+  }
+  if (!fp && !cf)
+    return 0;
+  mutex_unlock(&ra.mutex);
+  if (fp)
+    fclose(fp);
+  if (cf)
+    chd_close(cf);
+  mutex_lock(&ra.mutex);
+  return 1;
+}
+
 static void *ra_thread(void *arg)
 {
   mutex_lock(&ra.mutex);
@@ -205,55 +254,48 @@ static void *ra_thread(void *arg)
     long start, len, got = 0;
     ra_slot *s;
     FILE *fp;
+    chd_file *cf;
 
     if (!ra.pool || !next_job(&f, &start, &s))
     {
-      /* nothing to read: the files not read any more give their handle
-         back (a disc can have many audio tracks), then the thread sleeps */
-      ra_file *act[RA_ACTIVE];
-      int n = active_files(act), i;
-      fp = NULL;
-      for (f = ra.files; f && !fp; f = f->next)
-      {
-        for (i = 0; i < n && act[i] != f; i++);
-        if (f->f && i == n)
-        {
-          fp = f->f;
-          f->f = NULL;
-        }
-      }
-      if (fp)
-      {
-        mutex_unlock(&ra.mutex);
-        fclose(fp);
-        mutex_lock(&ra.mutex);
-        continue;
-      }
-      cond_wait(&ra.work, &ra.mutex);
+      if (!close_idle())
+        cond_wait(&ra.work, &ra.mutex);
       continue;
     }
     s->file = f;
     s->start = start;
     s->len = 0;
     s->state = SLOT_LOADING;
-    len = f->size - start;
-    if (len > RA_BLOCK)
-      len = RA_BLOCK;
     fp = f->f;
+    cf = f->cf;
     mutex_unlock(&ra.mutex);
 
     /* the reading, while the emulation runs */
-    if (!fp)
+    if (f->chd)
     {
-      fp = fopen(f->path, "rb");
-      if (fp)
-        setvbuf(fp, NULL, _IONBF, 0);
+      if (!cf && (chd_open(f->path, CHD_OPEN_READ, NULL, &cf) != CHDERR_NONE))
+        cf = NULL;
+      if (cf && (chd_read(cf, start, s->data) == CHDERR_NONE))
+        got = f->hunk_len;
     }
-    if (fp && !fseek(fp, start, SEEK_SET))
-      got = fread(s->data, 1, len, fp);
+    else
+    {
+      len = f->size - start;
+      if (len > RA_BLOCK)
+        len = RA_BLOCK;
+      if (!fp)
+      {
+        fp = fopen(f->path, "rb");
+        if (fp)
+          setvbuf(fp, NULL, _IONBF, 0);
+      }
+      if (fp && !fseek(fp, start, SEEK_SET))
+        got = fread(s->data, 1, len, fp);
+    }
 
     mutex_lock(&ra.mutex);
     f->f = fp;
+    f->cf = cf;
     if (got > 0)
     {
       s->len = got;
@@ -300,13 +342,11 @@ static int ra_start(void)
   return 1;
 }
 
-/* PicoDrive opened a track file (main_file, read by direct): NULL when it
-   is read as before */
-void *gx_cdra_open(const char *path, long size, ra_direct_t direct, void *main_file)
+static ra_file *ra_add(const char *path, long size)
 {
   ra_file *f;
 
-  if (!path || !direct || !main_file || size <= 0)
+  if (!path || size <= 0)
     return NULL;
   f = calloc(1, sizeof(*f));
   if (!f)
@@ -317,8 +357,6 @@ void *gx_cdra_open(const char *path, long size, ra_direct_t direct, void *main_f
     free(f);
     return NULL;
   }
-  f->direct = direct;
-  f->main_f = main_file;
   f->size = size;
 
   if (!ra.init)
@@ -339,6 +377,42 @@ void *gx_cdra_open(const char *path, long size, ra_direct_t direct, void *main_f
   f->next = ra.files;
   ra.files = f;
   mutex_unlock(&ra.mutex);
+  return f;
+}
+
+/* PicoDrive opened a track file (main_file, read by direct): NULL when it
+   is read as before */
+void *gx_cdra_open(const char *path, long size, ra_direct_t direct, void *main_file)
+{
+  ra_file *f;
+
+  if (!direct || !main_file)
+    return NULL;
+  f = ra_add(path, size);
+  if (f)
+  {
+    f->direct = direct;
+    f->main_f = main_file;
+  }
+  return f;
+}
+
+/* PicoDrive opened a CHD (hunks of hunk_len bytes): NULL when it is read as
+   before */
+void *gx_cdra_open_chd(const char *path, long hunks, long hunk_len)
+{
+  ra_file *f;
+
+  if (hunk_len <= 0 || hunk_len > RA_BLOCK)
+    return NULL;
+  f = ra_add(path, hunks);
+  if (f)
+  {
+    mutex_lock(&ra.mutex);
+    f->chd = 1;
+    f->hunk_len = hunk_len;
+    mutex_unlock(&ra.mutex);
+  }
   return f;
 }
 
@@ -415,7 +489,58 @@ long gx_cdra_seek(void *h, long offset, int whence)
   return pos;
 }
 
-/* PicoDrive closes the file (it closes main_file itself) */
+/* PicoDrive needs hunk number hunk of the CHD: 1 when dst has it (read
+   ahead), 0 when PicoDrive decompresses it itself. Either way the thread
+   goes on with the next ones (PicoDrive keeps this one). */
+int gx_cdra_hunk(void *h, long hunk, void *dst)
+{
+  ra_file *f = h;
+  int ret = 0;
+
+  mutex_lock(&ra.mutex);
+  f->use = ++ra.stamp;
+  for (;;)
+  {
+    ra_slot *s = find_slot(f, hunk);
+    if (s && s->state == SLOT_LOADING)
+    {
+      pico32x_cd_waits++;
+      f->pos = hunk;
+      cond_broadcast(&ra.work);
+      cond_wait(&ra.done, &ra.mutex);
+      continue;
+    }
+    if (s && s->state == SLOT_READY)
+    {
+      memcpy(dst, s->data, f->hunk_len);
+      s->use = ra.stamp;
+      ret = 1;
+    }
+    else
+      pico32x_cd_misses++;
+    break;
+  }
+  f->pos = hunk + 1;
+  cond_broadcast(&ra.work);
+  mutex_unlock(&ra.mutex);
+  return ret;
+}
+
+/* PicoDrive seeks in the CHD: the thread starts at this hunk */
+void gx_cdra_seek_hunk(void *h, long hunk)
+{
+  ra_file *f = h;
+
+  mutex_lock(&ra.mutex);
+  if (hunk < 0)
+    hunk = 0;
+  f->pos = hunk;
+  f->use = ++ra.stamp;
+  cond_broadcast(&ra.work);
+  mutex_unlock(&ra.mutex);
+}
+
+/* PicoDrive closes the file (it closes its own file or CHD itself) */
 void gx_cdra_close(void *h)
 {
   ra_file *f = h, **p;
@@ -459,6 +584,8 @@ void gx_cdra_close(void *h)
   mutex_unlock(&ra.mutex);
   if (f->f)
     fclose(f->f);
+  if (f->cf)
+    chd_close(f->cf);
   free(f->path);
   free(f);
 }

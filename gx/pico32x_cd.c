@@ -29,6 +29,9 @@
 
 #ifdef GEKKO
 #include <gccore.h>
+#include <ogc/lwp.h>
+#include <ogc/mutex.h>
+#include <ogc/cond.h>
 typedef mutex_t ra_mutex_t;
 typedef cond_t ra_cond_t;
 typedef lwp_t ra_thread_t;

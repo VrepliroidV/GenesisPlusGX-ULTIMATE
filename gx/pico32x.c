@@ -913,6 +913,10 @@ int pico32x_load(const char *filename)
   }
   retro_get_system_av_info(&av);
   pico32x_active = 1;
+#ifdef PICO32X_PROF
+  /* a new game: a new header in the log */
+  prof_reset();
+#endif
 
   /* for the menus, a Mega Drive game: no cartridge patches, the header of
      the ROM for the game information, no hot swap into a 32X game */
@@ -1001,6 +1005,207 @@ void pico32x_start(void)
   memset(&fs, 0, sizeof(fs));
 }
 
+/****************************************************************************
+ * Diagnostic build (PICO32X_PROF, PicoDrive built with PPROF): where the time
+ * of the frames goes, per second, in milliseconds per frame. With Show FPS,
+ * on the screen under the FPS; and one line per second in
+ * genplusultimate/pico32x_profile.txt, written when the menu opens.
+ *  EMU  the frame emulated (retro_run), MAX the slowest one of the second,
+ *       LATE how many took longer than a frame (out of how many frames)
+ *  68K, SUB, Z80, SH2 (master, slave): the CPUs; DRC the SH-2 code translated
+ *  VDP, 32X: the pictures; SND the sound chips; CD the CD image read
+ *  SYNC the SH-2s kept in step with the 68k; ETC the rest of the emulation
+ *  GX   the rest of the frame: picture and sound out, the wait for the VSYNC
+ ****************************************************************************/
+#ifdef PICO32X_PROF
+#include "../picodrive/pico/gx_pprof.h"
+
+unsigned int gx_pprof_ticks[pp_count];
+unsigned int gx_pprof_count[pc_count];
+unsigned int gx_pprof_last;
+int gx_pprof_sp;
+unsigned char gx_pprof_stack[GX_PPROF_DEPTH];
+
+#define PR_LOG_SIZE (128 * 1024)
+#define PR_MS (TB_TIMER_CLOCK)          /* time base ticks per millisecond */
+
+static struct
+{
+  unsigned int last[pp_count];  /* the totals at the end of the last frame */
+  unsigned int cnt_last[pc_count];
+  u64 sum[pp_count];            /* over the second */
+  u64 host, period;
+  u32 max_host, cnt[pc_count];
+  int frames, drawn, late, secs;
+  int periods;                  /* frames whose period (to the next frame) is in period */
+  u64 sec_start, frame_start;
+  char text[256];
+  char *log;
+  int log_len;
+} pr;
+
+static void prof_reset(void)
+{
+  char *log = pr.log;
+  int log_len = pr.log_len;
+  memset(&pr, 0, sizeof(pr));
+  memcpy(pr.last, gx_pprof_ticks, sizeof(pr.last));
+  memcpy(pr.cnt_last, gx_pprof_count, sizeof(pr.cnt_last));
+  pr.log = log;
+  pr.log_len = log_len;
+}
+
+static void prof_log(const char *fmt, ...)
+{
+  va_list ap;
+  int n;
+  if (!pr.log)
+  {
+    pr.log = malloc(PR_LOG_SIZE);
+    pr.log_len = 0;
+    if (!pr.log)
+      return;
+  }
+  if (pr.log_len >= PR_LOG_SIZE - 256)
+    return;
+  va_start(ap, fmt);
+  n = vsnprintf(pr.log + pr.log_len, PR_LOG_SIZE - pr.log_len, fmt, ap);
+  va_end(ap);
+  if (n > 0)
+    pr.log_len += (n < PR_LOG_SIZE - pr.log_len) ? n : PR_LOG_SIZE - pr.log_len - 1;
+}
+
+/* the start of a game in the log: its settings */
+static void prof_log_start(void)
+{
+  const char *name = strrchr(game_path, '/');
+  prof_log("\n== %s\n", name ? name + 1 : game_path);
+  prof_log("settings: drc %d renderer %d msh2 %d%% ssh2 %d%% m68k +%d%% idle %d pwm %d pwm_irq %d "
+           "auto_oc %d m68k_auto_oc %d frameskip %d fps %.2f\n",
+           config.p32x_drc, config.p32x_renderer, config.p32x_msh2, config.p32x_ssh2,
+           config.p32x_m68k_overclock, config.p32x_idle, config.p32x_pwm, config.p32x_pwm_irq_opt,
+           config.p32x_auto_oc, config.p32x_m68k_auto_oc, config.p32x_frameskip, av.timing.fps);
+  prof_log("ms per frame:\n  s frames drawn late   emu   max |  68k  sub  z80 msh2 ssh2  drc sync |  vdp  32x  snd   cd  etc |   gx | translated smc bad\n");
+}
+
+/* a frame emulated, host_ticks the time of retro_run */
+static void prof_frame(u64 start, u32 host_ticks, int drawn)
+{
+  int i;
+  u32 budget = (u32)(PR_MS * 1000.0 / (vdp_pal ? 50.0 : 60.0));
+
+  for (i = 0; i < pp_count; i++)
+  {
+    pr.sum[i] += gx_pprof_ticks[i] - pr.last[i];
+    pr.last[i] = gx_pprof_ticks[i];
+  }
+  for (i = 0; i < pc_count; i++)
+  {
+    pr.cnt[i] += gx_pprof_count[i] - pr.cnt_last[i];
+    pr.cnt_last[i] = gx_pprof_count[i];
+  }
+  if (pr.frame_start)
+  {
+    pr.period += start - pr.frame_start;
+    pr.periods++;
+  }
+  else
+    pr.sec_start = start;
+  pr.frame_start = start;
+  pr.host += host_ticks;
+  if (host_ticks > pr.max_host)
+    pr.max_host = host_ticks;
+  if (host_ticks > budget)
+    pr.late++;
+  pr.frames++;
+  pr.drawn += drawn ? 1 : 0;
+
+  /* one second (from the start of the first frame to the start of this one) */
+  if (pr.frames > 1 && (start - pr.sec_start) >= (u64)PR_MS * 1000)
+  {
+    double k = 1.0 / ((double)pr.frames * PR_MS);
+    double v[pp_count], emu, gx, etc, sum = 0.0;
+    for (i = 0; i < pp_count; i++)
+    {
+      v[i] = pr.sum[i] * k;
+      sum += v[i];
+    }
+    emu = pr.host * k;
+    gx = (pr.periods ? pr.period / (double)pr.periods : 0.0) - pr.host / (double)pr.frames;
+    gx = (gx > 0.0) ? gx / PR_MS : 0.0;
+    etc = v[pp_frame] + ((emu > sum) ? emu - sum : 0.0);
+
+    snprintf(pr.text, sizeof(pr.text),
+             "EMU %.1f MAX %.1f LATE %d/%d\n"
+             "68K %.1f SUB %.1f Z80 %.1f\n"
+             "SH2 %.1f %.1f DRC %.1f SYNC %.1f\n"
+             "VDP %.1f 32X %.1f SND %.1f CD %.1f\n"
+             "ETC %.1f GX %.1f",
+             emu, pr.max_host / (double)PR_MS, pr.late, pr.frames,
+             v[pp_m68k], v[pp_s68k], v[pp_z80],
+             v[pp_msh2], v[pp_ssh2], v[pp_drc], v[pp_sync32x],
+             v[pp_draw], v[pp_draw32x], v[pp_sound], v[pp_cdread],
+             etc, gx);
+
+    if (!pr.secs)
+      prof_log_start();
+    pr.secs++;
+    prof_log("%3d %6d %5d %4d %5.1f %5.1f | %4.1f %4.1f %4.1f %4.1f %4.1f %4.1f %4.1f | %4.1f %4.1f %4.1f %4.1f %4.1f | %5.1f | %10u %3u %3u\n",
+             pr.secs, pr.frames, pr.drawn, pr.late, emu, pr.max_host / (double)PR_MS,
+             v[pp_m68k], v[pp_s68k], v[pp_z80], v[pp_msh2], v[pp_ssh2], v[pp_drc], v[pp_sync32x],
+             v[pp_draw], v[pp_draw32x], v[pp_sound], v[pp_cdread], etc, gx,
+             pr.cnt[pc_translate], pr.cnt[pc_smc], pr.cnt[pc_unbalanced]);
+
+    /* the next second starts with this frame */
+    memset(pr.sum, 0, sizeof(pr.sum));
+    memset(pr.cnt, 0, sizeof(pr.cnt));
+    pr.host = pr.period = 0;
+    pr.periods = 0;
+    pr.max_host = 0;
+    pr.frames = pr.drawn = pr.late = 0;
+    pr.sec_start = start;
+  }
+}
+
+int pico32x_prof_text(char *text, int size)
+{
+  if (!pico32x_active || !config.fps || !pr.text[0])
+    return 0;
+  snprintf(text, size, "%s", pr.text);
+  return strlen(text);
+}
+
+/* the menu opens: the lines of the log so far go to the file */
+void pico32x_prof_save(void)
+{
+  FILE *f;
+  int secs = pr.secs;
+  if (pr.log && pr.log_len)
+  {
+    f = fopen(DEFAULT_PATH "/pico32x_profile.txt", "a");
+    if (f)
+    {
+      fwrite(pr.log, 1, pr.log_len, f);
+      fclose(f);
+    }
+    pr.log_len = 0;
+  }
+  /* back from the menu: the time in the menu is not counted, the seconds
+     go on (a new header only for a new game) */
+  prof_reset();
+  pr.secs = secs;
+}
+#else
+int pico32x_prof_text(char *text, int size)
+{
+  return 0;
+}
+
+void pico32x_prof_save(void)
+{
+}
+#endif
+
 int pico32x_frame(void)
 {
   int skip, host;
@@ -1022,7 +1227,15 @@ int pico32x_frame(void)
   fs.drawn = 0;
   fs.start = gettime();
   retro_run();
+#ifdef PICO32X_PROF
+  {
+    u64 end = gettime();
+    prof_frame(fs.start, (u32)(end - fs.start), fs.drawn);
+    host = diff_usec(fs.start, end);
+  }
+#else
   host = diff_usec(fs.start, gettime());
+#endif
   fs.resized = bitmap.viewport.changed & 1;
 
   /* the automatic overclock goes by the frames drawn: it never takes more

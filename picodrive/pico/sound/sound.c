@@ -421,7 +421,9 @@ static void cdda_raw_update(s32 *buffer, int length, int stereo)
   while (Pico_mcd->m.cdda_lba_offset >= 2352/4)
     Pico_mcd->m.cdda_lba_offset -= 2352/4;
 
+  pprof_start(cdread);
   ret = pm_read_audio(cdda_out_buffer, cdda_bytes, Pico_mcd->cdda_stream);
+  pprof_end(cdread);
   if (ret < cdda_bytes) {
     memset((char *)cdda_out_buffer + ret, 0, cdda_bytes - ret);
     Pico_mcd->cdda_stream = NULL;
@@ -519,6 +521,9 @@ static int PsndRender(int offset, int length)
     // always need to render sound for interrupts
     s16 *buf16 = PicoIn.sndOut ? PicoIn.sndOut + (pcmlen<<stereo) : NULL;
     PicoPicoPCMUpdate(buf16, length-pcmlen, stereo);
+#if defined(PPROF) && defined(GPGX_ULTIMATE)
+    pprof_end(sound);
+#endif
     return length;
   }
 

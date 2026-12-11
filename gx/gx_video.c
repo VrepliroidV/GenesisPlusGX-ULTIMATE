@@ -2474,11 +2474,19 @@ int gx_video_Update(int status)
         int sub_oc = autooc_sub.enabled && (system_hw == SYSTEM_MCD);
         int z80_oc = autooc_z80.enabled && ((system_hw & SYSTEM_PBC) != SYSTEM_MD);
         char p32x_oc[48];
-        if (pico32x_autooc_text(p32x_oc, sizeof(p32x_oc)))
+        char p32x_prof[256];
+        int p32x_oc_len = pico32x_autooc_text(p32x_oc, sizeof(p32x_oc));
+        int p32x_prof_len = pico32x_prof_text(p32x_prof, sizeof(p32x_prof));
+        if (p32x_oc_len || p32x_prof_len)
         {
-          /* 32X game: the automatic SH-2 overclock (gx/pico32x.c) */
-          char text[80];
-          snprintf(text, sizeof(text), "%s\n%s", msg, p32x_oc);
+          /* 32X game: the automatic SH-2 overclock (gx/pico32x.c), and in a
+             diagnostic build where the frame time goes */
+          char text[384];
+          int len = snprintf(text, sizeof(text), "%s", msg);
+          if (p32x_oc_len)
+            len += snprintf(text + len, sizeof(text) - len, "\n%s", p32x_oc);
+          if (p32x_prof_len && (len < (int) sizeof(text)))
+            snprintf(text + len, sizeof(text) - len, "\n%s", p32x_prof);
           gxDrawOnScreenText(text);
         }
         else if (z80_oc)

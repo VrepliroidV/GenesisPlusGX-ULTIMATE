@@ -252,7 +252,7 @@ static void Pico32xRenderSync(int lines)
 {
   int offs;
 
-  pprof_start(draw);
+  pprof_start(draw32x);
 
   offs = (240 - rendlines) >> 1;
 
@@ -267,7 +267,7 @@ static void Pico32xRenderSync(int lines)
   else
     PicoDraw32xLayerMdOnly(offs, lines-Pico32x.sync_line + 1);
 
-  pprof_end(draw);
+  pprof_end(draw32x);
 }
 
 void Pico32xDrawSync(SH2 *sh2)
@@ -568,7 +568,7 @@ void sync_sh2s_normal(unsigned int m68k_target)
   if (CYCLES_GT(now, ssh2.m68krcycles_done))
     now = ssh2.m68krcycles_done;
 
-  pprof_start(m68k);
+  pprof_start(sync32x);
   while (CYCLES_GT(m68k_target, now))
   {
     if (event_time_next && CYCLES_GE(now, event_time_next))
@@ -625,7 +625,7 @@ void sync_sh2s_normal(unsigned int m68k_target)
       }
     }
   }
-  pprof_end_sub(m68k);
+  pprof_end_sub(sync32x);
 
   // advance idle CPUs
   if (msh2.state & SH2_IDLE_STATES) {

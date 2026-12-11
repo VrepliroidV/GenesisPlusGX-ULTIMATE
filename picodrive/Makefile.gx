@@ -29,9 +29,11 @@ libchdr:
 # STATIC_LINKING=0: the libretro-common files (file streams, paths) are built
 # too, there is no RetroArch to provide them. chkCCflag= leaves out -flto.
 # use_libchdr=1: CHD images, with the copy above.
+# PICO_PROF_CFLAGS=-DPPROF (from Makefile.wii, PROF=1): the profiler points of
+# pico/gx_pprof.h, for a diagnostic build.
 core: libchdr
 	@echo "PicoDrive core (32X, Mega CD + 32X)"
-	@CFLAGS="-DGPGX_ULTIMATE" $(MAKE) --no-print-directory -f Makefile.libretro \
+	@CFLAGS="-DGPGX_ULTIMATE $(PICO_PROF_CFLAGS)" $(MAKE) --no-print-directory -f Makefile.libretro \
 		platform=wii STATIC_LINKING=0 STATIC_LINKING_LINK=1 use_libchdr=1 chkCCflag=
 
 $(OUT): core $(KEEP)

@@ -1890,6 +1890,9 @@ void PicoDrawSync(int to, int off, int on)
     est->HighCol += count*HighColIncrement;
     est->DrawLineDest = (char *)est->DrawLineDest + count*DrawLineDestIncrement;
     est->DrawScanline = to+1;
+#if defined(PPROF) && defined(GPGX_ULTIMATE)
+    pprof_end(draw);
+#endif
     return;
   }
 

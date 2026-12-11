@@ -189,6 +189,8 @@ static void run_emulation(void)
           }
         }
       }
+      /* diagnostic build: the profile of the frames to its file */
+      pico32x_prof_save();
     }
     else if (system_hw == SYSTEM_MCD)
     {

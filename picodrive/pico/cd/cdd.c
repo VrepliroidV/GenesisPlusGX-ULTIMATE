@@ -552,6 +552,7 @@ void cdd_read_data(uint8 *dst)
       pos = cdd.lba * cdd.sectorSize;
     }
 
+    pprof_start(cdread);
     if (pos != read_pos) {
       pm_seek(cdd.toc.tracks[cdd.index].fd, pos, SEEK_SET);
       read_pos = pos;
@@ -559,6 +560,7 @@ void cdd_read_data(uint8 *dst)
 
     /* read sector data (Mode 1 = 2048 bytes) */
     read_pos += pm_read(dst, 2048, cdd.toc.tracks[cdd.index].fd);
+    pprof_end(cdread);
   }
 }
 

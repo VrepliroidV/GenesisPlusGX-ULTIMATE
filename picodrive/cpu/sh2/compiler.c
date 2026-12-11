@@ -3250,7 +3250,24 @@ static void emit_branch_linkage_code(SH2 *sh2, struct block_desc *block, int tca
 static void *dr_get_pc_base(u32 pc, SH2 *sh2);
 static void sh2_smc_rm_blocks(u32 a, int len, int tcache_id, int free);
 
+#if defined(PPROF) && defined(GPGX_ULTIMATE)
+// diagnostic build: the time translating goes to the profiler's point drc
+static void REGPARM(2) *sh2_translate_body(SH2 *sh2, int tcache_id);
 static void REGPARM(2) *sh2_translate(SH2 *sh2, int tcache_id)
+{
+  void *ret;
+  pprof_start(drc);
+  ret = sh2_translate_body(sh2, tcache_id);
+  pprof_end(drc);
+  pprof_count(translate);
+  return ret;
+}
+#define SH2_TRANSLATE_BODY sh2_translate_body
+#else
+#define SH2_TRANSLATE_BODY sh2_translate
+#endif
+
+static void REGPARM(2) *SH2_TRANSLATE_BODY(SH2 *sh2, int tcache_id)
 {
   // branch targets in current block
   static struct linkage branch_targets[MAX_LOCAL_TARGETS];
@@ -5666,6 +5683,7 @@ static void sh2_smc_rm_blocks(u32 a, int len, int tcache_id, int free)
           (start_lit < a+len && a < end_lit))
       {
         dbg(2, "smc remove @%08x", a);
+        pprof_count(smc);
         end_addr = (start_lit < a+len && block->size_lit ? a : 0);
         dr_rm_block_entry(block, tcache_id, end_addr, free);
         removed = 1;

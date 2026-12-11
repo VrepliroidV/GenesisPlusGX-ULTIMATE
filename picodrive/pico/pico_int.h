@@ -1233,7 +1233,9 @@ do { \
 #endif
 
 // profiling
-#ifdef PPROF
+#if defined(PPROF) && defined(GPGX_ULTIMATE)
+#include "gx_pprof.h"
+#elif defined(PPROF)
 #include <platform/linux/pprof.h>
 #else
 #define pprof_init()
@@ -1241,6 +1243,9 @@ do { \
 #define pprof_start(x)
 #define pprof_end(...)
 #define pprof_end_sub(...)
+#endif
+#ifndef pprof_count
+#define pprof_count(x)
 #endif
 
 #ifdef EVT_LOG

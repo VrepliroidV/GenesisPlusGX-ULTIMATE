@@ -41,6 +41,10 @@ extern int gx_fm_gain, gx_psg_gain;  /* FM and PSG volumes, 256 = PicoDrive's le
 
 int pico32x_active = 0;
 
+#ifdef PICO32X_PROF
+static void prof_reset(void);  /* diagnostic build, below */
+#endif
+
 static int core_ready = 0;
 static int vars_changed = 1;
 static struct retro_system_av_info av;
